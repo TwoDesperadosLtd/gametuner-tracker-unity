@@ -22,6 +22,9 @@
  * Modified by AlgebraAI on 2024-01-31
  * - Added bundle ID to events data to mesure conunt fo events in a single request.
  * - Added is online flag to events data to mesure if event was sent online or offline.
+ *
+ * Modified by Two Desperados on 2026-12-10
+ * - Added BuildPostBatches/GetPOSTBody for WebGLEmitter (same batching and body as HttpPost).
  */
 
 using System;
@@ -211,6 +214,69 @@ namespace GametunerTracker.Emitters
             return count;
         }
 
+        /// <summary>
+        /// A single POST request body together with the row ids it carries. Used by WebGLEmitter.
+        /// </summary>
+        protected class PostBatch
+        {
+            public List<Guid> RowIds;
+            public string Body;
+            public bool Oversize;
+        }
+
+        /// <summary>
+        /// Splits event rows into POST request bodies with the same byte-limit rules as HttpPost,
+        /// without sending them. Used by WebGLEmitter, which sends with UnityWebRequest.
+        /// </summary>
+        /// <returns>The POST batches</returns>
+        /// <param name="eventRows">Event rows.</param>
+        protected List<PostBatch> BuildPostBatches(List<EventRow> eventRows)
+        {
+            List<PostBatch> batches = new List<PostBatch>();
+            List<Guid> rowIds = new List<Guid>();
+            List<Dictionary<string, object>> payloadDicts = new List<Dictionary<string, object>>();
+            long totalByteSize = 0;
+
+            for (int i = 0; i < eventRows.Count; i++)
+            {
+                TrackerPayload payload = eventRows[i].GetPayload();
+                long payloadByteSize = payload.GetByteSize() + POST_STM_BYTES;
+
+                if ((payloadByteSize + POST_WRAPPER_BYTES) > byteLimitPost)
+                {
+                    // A single Payload has exceeded the Byte Limit
+                    Log.Debug("Emitter: Single event exceeds byte limit: " + (payloadByteSize + POST_WRAPPER_BYTES) + " is > " + byteLimitPost);
+                    List<Dictionary<string, object>> singlePayloadPost = new List<Dictionary<string, object>> { payload.GetDictionary() };
+                    List<Guid> singlePayloadId = new List<Guid> { eventRows[i].GetRowId() };
+                    batches.Add(new PostBatch { RowIds = singlePayloadId, Body = GetPOSTBody(singlePayloadPost), Oversize = true });
+                }
+                else if ((totalByteSize + payloadByteSize + POST_WRAPPER_BYTES + (payloadDicts.Count - 1)) > byteLimitPost)
+                {
+                    Log.Debug("Emitter: Byte limit reached: " + (totalByteSize + payloadByteSize + POST_WRAPPER_BYTES + (payloadDicts.Count - 1)) +
+                               " is > " + byteLimitPost);
+                    batches.Add(new PostBatch { RowIds = rowIds, Body = GetPOSTBody(payloadDicts), Oversize = false });
+
+                    // Reset collections
+                    payloadDicts = new List<Dictionary<string, object>> { payload.GetDictionary() };
+                    rowIds = new List<Guid> { eventRows[i].GetRowId() };
+                    totalByteSize = payloadByteSize;
+                }
+                else
+                {
+                    payloadDicts.Add(payload.GetDictionary());
+                    rowIds.Add(eventRows[i].GetRowId());
+                    totalByteSize += payloadByteSize;
+                }
+            }
+
+            if (payloadDicts.Count > 0)
+            {
+                batches.Add(new PostBatch { RowIds = rowIds, Body = GetPOSTBody(payloadDicts), Oversize = false });
+            }
+
+            return batches;
+        }
+
         // --- Helpers
 
         /// <summary>
@@ -220,15 +286,25 @@ namespace GametunerTracker.Emitters
         /// <param name="events">Events to send in the post</param>
         protected HttpContent GetPOSTRequest(List<Dictionary<string, object>> events)
         {
+			// Build the HTTP Content Body
+            HttpContent httpContent = new StringContent(GetPOSTBody(events), Encoding.UTF8, Constants.POST_CONTENT_TYPE);
+            return httpContent;
+        }
+
+        /// <summary>
+        /// Builds the JSON body of a POST request: adds the sent time to each event
+        /// and wraps the events in the payload_data self-describing JSON.
+        /// </summary>
+        /// <returns>The POST body</returns>
+        /// <param name="events">Events to send in the post</param>
+        protected string GetPOSTBody(List<Dictionary<string, object>> events)
+        {
             // Add STM to event
             AddSentTimeToEvents(events);
 
             // Build the event
             SelfDescribingJson sdj = new SelfDescribingJson(Constants.SCHEMA_PAYLOAD_DATA, events);
-
-			// Build the HTTP Content Body
-            HttpContent httpContent = new StringContent(sdj.ToString(), Encoding.UTF8, Constants.POST_CONTENT_TYPE);
-            return httpContent;
+            return sdj.ToString();
         }
 
         /// <summary>

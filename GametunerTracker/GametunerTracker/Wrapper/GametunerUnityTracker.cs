@@ -86,7 +86,13 @@ namespace GametunerTracker
                 // Create Emitter and Tracker
                 ExtendedEventStore extendedStore = new ExtendedEventStore(filename: "gametuner_events_lite.db");
                 HttpProtocol protocol = HttpProtocol.HTTPS;
-                IEmitter emitter = new AsyncEmitter(endpointUrl, protocol, HttpMethod.POST, sendLimit: 100, 52000, 52000, extendedStore);
+                IEmitter emitter;
+                if (UnityEngine.Application.platform == UnityEngine.RuntimePlatform.WebGLPlayer) {
+                    // Browsers have no threads or HttpClient: send from a main-thread coroutine with UnityWebRequest
+                    emitter = new WebGLEmitter(endpointUrl, protocol, HttpMethod.POST, sendLimit: 25, 52000, 52000, extendedStore);
+                } else {
+                    emitter = new AsyncEmitter(endpointUrl, protocol, HttpMethod.POST, sendLimit: 100, 52000, 52000, extendedStore);
+                }
                 
                 Session session = new Session("gametuner_session_data.dict", 72000, 300);
                 

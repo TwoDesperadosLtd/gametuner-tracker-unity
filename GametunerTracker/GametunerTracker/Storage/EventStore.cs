@@ -66,9 +66,10 @@ namespace GametunerTracker.Storage
             try
             {
                 _dbLock.EnterWriteLock();
-                //Exclusive mode required for iOS
+                //Exclusive mode required for iOS, and for WebGL (no file locking in browsers)
                 FileMode fileMode = Application.platform == RuntimePlatform.IPhonePlayer ||
-                    Application.platform == RuntimePlatform.OSXPlayer
+                    Application.platform == RuntimePlatform.OSXPlayer ||
+                    Application.platform == RuntimePlatform.WebGLPlayer
                     ? FileMode.Exclusive
                     : FileMode.Shared;
 

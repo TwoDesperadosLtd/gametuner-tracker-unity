@@ -27,6 +27,6 @@ using System;
 
 namespace GametunerTracker {
 	internal class Version {
-		public static string VERSION = "unity-0.07.09";
+		public static string VERSION = "unity-0.08.00";
 	}
 }
